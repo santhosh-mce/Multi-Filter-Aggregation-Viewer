@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CSV Filter & Aggregation Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 p-6">
+<div class="max-w-6xl mx-auto">
+    <h1 class="text-3xl font-bold mb-6">CSV Filter & Aggregation Viewer</h1>
+
+    <!-- Filters -->
+    <div class="bg-white p-6 rounded shadow mb-6">
+        <h2 class="text-xl font-semibold mb-4">Filters</h2>
+        <div class="grid grid-cols-1 md:grid-cols-4 gap-4" id="filterInputs"></div>
+        <div class="mt-4 flex gap-2">
+            <button id="applyFilters" class="bg-blue-500 text-white px-4 py-2 rounded hover:bg-blue-600">Apply Filters</button>
+            <button id="clearFilters" class="bg-gray-400 text-white px-4 py-2 rounded hover:bg-gray-500">Clear Filters</button>
+        </div>
+    </div>
+
+    <!-- Aggregated Values -->
+    <!-- <div class="bg-white p-6 rounded shadow overflow-x-auto mt-6">
+        <h2 class="text-xl font-semibold mb-4">Aggregated Values</h2>
+        <div id="aggregationContainer" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
+    </div> -->
+
+    <!-- Table -->
+    <div class="bg-white p-6 rounded shadow overflow-x-auto mt-6">
+        <table class="min-w-full table-auto border-collapse border border-gray-300">
+            <thead>
+            <tr class="bg-gray-200">
+                <th class="border px-4 py-2">Date</th>
+                <th class="border px-4 py-2">Category</th>
+                <th class="border px-4 py-2">Branch</th>
+                <th class="border px-4 py-2">Supplier</th>
+                <th class="border px-4 py-2">Article No</th>
+                <th class="border px-4 py-2">Fabric</th>
+                <th class="border px-4 py-2">Concept</th>
+                <th class="border px-4 py-2">Net Amount</th>
+            </tr>
+            </thead>
+            <tbody id="tableBody"></tbody>
+        </table>
+    </div>
+
+    <!-- Pagination -->
+    <div id="paginationContainer" class="mt-4 flex gap-2"></div>
+</div>
+
+<script>
+const FILTER_FIELDS = ['Category Filter','Branch Filter','Supplier Filter','ArticleNo','Fabric','Concept','PrintType'];
+let allData = [];
+let currentPage = 1;
+const rowsPerPage = 10;
+const selectedValues = {};
+
+// Load filter options from backend
+async function loadFilterOptions() {
+    const res = await fetch('http://localhost:3000/filters');
+    const data = await res.json();
+    const container = document.getElementById('filterInputs');
+    container.innerHTML = '';
+
+    if(data.success){
+        FILTER_FIELDS.forEach(field => {
+            selectedValues[field] = [];
+            const fieldContainer = document.createElement('div');
+            fieldContainer.className = 'relative';
+
+            // Dropdown button
+            const openBtn = document.createElement('button');
+            openBtn.type='button';
+            openBtn.id = field.replace(/\s+/g,'')+'_btn';
+            openBtn.className='border p-2 w-full text-left rounded bg-white';
+            openBtn.textContent = `Select ${field}...`;
+
+            // Dropdown
+            const dropdown = document.createElement('div');
+            dropdown.className='absolute top-full left-0 w-full mt-1 bg-white border rounded shadow-lg hidden z-10';
+
+            // Search input
+            const searchInput = document.createElement('input');
+            searchInput.type='text';
+            searchInput.placeholder='Search...';
+            searchInput.className='border-b p-2 w-full outline-none';
+
+            // Options
+            const optionsList = document.createElement('div');
+            optionsList.className='max-h-60 overflow-y-auto p-2';
+            data.filters[field].forEach(item=>{
+                const optionDiv=document.createElement('div');
+                optionDiv.className='flex items-center gap-2 p-1 hover:bg-gray-100 rounded';
+                optionDiv.innerHTML=`<input type="checkbox" value="${item}"><label>${item}</label>`;
+                optionsList.appendChild(optionDiv);
+            });
+
+            // OK / Cancel
+            const btnContainer=document.createElement('div');
+            btnContainer.className='flex justify-end gap-2 p-2 border-t';
+            const okBtn=document.createElement('button');
+            okBtn.className='px-4 py-1 bg-blue-500 text-white rounded hover:bg-blue-600'; okBtn.textContent='OK';
+            const cancelBtn=document.createElement('button');
+            cancelBtn.className='px-4 py-1 bg-gray-300 rounded hover:bg-gray-400'; cancelBtn.textContent='Cancel';
+            btnContainer.appendChild(cancelBtn);
+            btnContainer.appendChild(okBtn);
+
+            dropdown.appendChild(searchInput);
+            dropdown.appendChild(optionsList);
+            dropdown.appendChild(btnContainer);
+            fieldContainer.appendChild(openBtn);
+            fieldContainer.appendChild(dropdown);
+            container.appendChild(fieldContainer);
+
+            // Search logic
+            searchInput.addEventListener('input', ()=>{
+                const text=searchInput.value.toLowerCase();
+                Array.from(optionsList.children).forEach(opt=>{
+                    const label=opt.querySelector('label').textContent.toLowerCase();
+                    opt.style.display=label.includes(text)?'flex':'none';
+                });
+            });
+
+            // Open dropdown
+            openBtn.addEventListener('click', e=>{
+                e.stopPropagation();
+                dropdown.classList.toggle('hidden');
+                searchInput.value='';
+                searchInput.dispatchEvent(new Event('input'));
+            });
+
+            // OK button
+            okBtn.addEventListener('click', ()=>{
+                const selected=Array.from(optionsList.querySelectorAll('input:checked')).map(cb=>cb.value);
+                selectedValues[field]=selected;
+                openBtn.textContent=selected.length?selected.join(', '):`Select ${field}...`;
+                dropdown.classList.add('hidden');
+            });
+
+            // Cancel button
+            cancelBtn.addEventListener('click', ()=>dropdown.classList.add('hidden'));
+
+            // Close on outside click
+            document.addEventListener('click', e=>{
+                if(!fieldContainer.contains(e.target)) dropdown.classList.add('hidden');
+            });
+        });
+    }
+}
+
+// Apply filters
+async function applyFilters() {
+    const params={};
+    FILTER_FIELDS.forEach(f=>{
+        if(selectedValues[f].length) params[f.replace(/\s+/g,'').toLowerCase()]=selectedValues[f].join(',');
+    });
+    const query=new URLSearchParams(params).toString();
+    const res=await fetch(`http://localhost:3000/data?${query}`);
+    const data=await res.json();
+
+    allData=data.success?data.data:[];
+    currentPage=1;
+    renderTablePage(currentPage);
+
+    // Aggregated values
+    const aggContainer=document.getElementById('aggregationContainer');
+    aggContainer.innerHTML='';
+    if(data.success && data.aggregation){
+        Object.entries(data.aggregation).forEach(([field,values])=>{
+            aggContainer.innerHTML+=`
+            <div class="border p-4 rounded bg-gray-50">
+              <h3 class="font-semibold mb-2">${field}</h3>
+              <ul class="list-disc list-inside">
+                ${values.map(v=>`<li>${v}</li>`).join('')}
+              </ul>
+            </div>`;
+        });
+    }
+}
+
+// Clear filters
+function clearFilters(){
+    FILTER_FIELDS.forEach(f=>{
+        selectedValues[f]=[];
+        const btn=document.getElementById(f.replace(/\s+/g,'')+'_btn');
+        if(btn) btn.textContent=`Select ${f}...`;
+    });
+    applyFilters();
+}
+
+// Table & Pagination
+function renderTablePage(page=1){
+    const tableBody=document.getElementById('tableBody');
+    tableBody.innerHTML='';
+    const start=(page-1)*rowsPerPage;
+    const end=start+rowsPerPage;
+    const pageData=allData.slice(start,end);
+    if(pageData.length===0){
+        tableBody.innerHTML='<tr><td colspan="8" class="text-center p-4">No records found</td></tr>';
+        return;
+    }
+    pageData.forEach(item=>{
+        tableBody.innerHTML+=`
+        <tr class="border-b">
+          <td class="border px-4 py-2">${item.XnMemoDate}</td>
+          <td class="border px-4 py-2">${item['Category Filter']}</td>
+          <td class="border px-4 py-2">${item['Branch Filter']}</td>
+          <td class="border px-4 py-2">${item['Supplier Filter']}</td>
+          <td class="border px-4 py-2">${item.ArticleNo}</td>
+          <td class="border px-4 py-2">${item.Fabric}</td>
+          <td class="border px-4 py-2">${item.Concept}</td>
+          <td class="border px-4 py-2">${item.NetAmount}</td>
+        </tr>`;
+    });
+    renderPagination();
+}
+
+function renderPagination(){
+    const container=document.getElementById('paginationContainer');
+    container.innerHTML='';
+    const totalPages=Math.ceil(allData.length/rowsPerPage);
+    if(totalPages<=1) return;
+
+    const maxButtons=7;
+    let startPage=Math.max(1,currentPage-Math.floor(maxButtons/2));
+    let endPage=startPage+maxButtons-1;
+    if(endPage>totalPages){ endPage=totalPages; startPage=Math.max(1,endPage-maxButtons+1); }
+
+    // Prev
+    const prevBtn=document.createElement('button');
+    prevBtn.textContent='Prev';
+    prevBtn.disabled=currentPage===1;
+    prevBtn.className='px-3 py-1 border rounded mr-1';
+    prevBtn.addEventListener('click', ()=>{
+        if(currentPage>1){ currentPage--; renderTablePage(currentPage); }
+    });
+    container.appendChild(prevBtn);
+
+    // Pages
+    for(let i=startPage;i<=endPage;i++){
+        const pageBtn=document.createElement('button');
+        pageBtn.textContent=i;
+        pageBtn.className=`px-3 py-1 border rounded mr-1 ${i===currentPage?'bg-blue-500 text-white':''}`;
+        pageBtn.addEventListener('click', ()=>{ currentPage=i; renderTablePage(currentPage); });
+        container.appendChild(pageBtn);
+    }
+
+    // Next
+    const nextBtn=document.createElement('button');
+    nextBtn.textContent='Next';
+    nextBtn.disabled=currentPage===totalPages;
+    nextBtn.className='px-3 py-1 border rounded';
+    nextBtn.addEventListener('click', ()=>{
+        if(currentPage<totalPages){ currentPage++; renderTablePage(currentPage); }
+    });
+    container.appendChild(nextBtn);
+}
+
+// Event listeners
+document.getElementById('applyFilters').addEventListener('click', applyFilters);
+document.getElementById('clearFilters').addEventListener('click', clearFilters);
+
+// Initialize
+loadFilterOptions().then(applyFilters);
+</script>
+</body>
+</html>
